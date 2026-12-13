@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="strict-origin-when-cross-origin"><title>SANTRA ACCOUNTWEB05 QA</title>
+<style>body{font:16px system-ui,sans-serif;background:#10242b;color:#edf7f7;margin:0;padding:24px}main{max-width:540px;margin:8vh auto;background:#19343d;padding:24px;border-radius:16px}h1{font-size:24px}p{line-height:1.5}#status{white-space:pre-wrap;border:1px solid #51868d;border-radius:8px;padding:12px;overflow-wrap:anywhere}button{padding:10px 14px;font:inherit;cursor:pointer}small{color:#c4d7da}</style>
+<script src="https://accounts.google.com/gsi/client?hl=tr" async defer></script></head>
+<body><main><h1>SANTRA — ACCOUNTWEB05 QA</h1><p>Geliştirici test ekranı. Google ile hesap sahipliğini doğrular. Hesap silmez, yeni oyun hesabı oluşturmaz.</p><p id="status" role="status" aria-live="polite">Bağlantı hazırlanıyor…</p><div id="google-button"></div><p><button id="retry" type="button" hidden>Yeniden dene</button></p><small>Kimlik belirteçleri ekranda, konsolda veya yerel depoda saklanmaz. Doğrulama için SANTRA QA sunucusuna HTTPS üzerinden gönderilir.</small></main>
+<script>
+'use strict';
+const API='https://109.122.6.44:8443/api/account-web/';
+const CLIENT='803760604548-0o1ql0kee9h91f7oovbb5df0erjn9j5n.apps.googleusercontent.com';
+const status=document.getElementById('status'), button=document.getElementById('google-button'),retry=document.getElementById('retry');
+let nonce='',used=false;
+function say(s,again=false){status.textContent=s;retry.hidden=!again;}
+retry.onclick=()=>location.reload();
+async function post(route,body){const res=await fetch(API+route,{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});const data=await res.json();return {code:res.status,data};}
+async function start(){try{
+const c=await post('challenge',{});if(c.code!==200||c.data.clientId!==CLIENT||!(/^[a-f0-9]{64}$/.test(c.data.nonce)))return say('CHALLENGE FAIL — HTTP '+c.code,true);
+nonce=c.data.nonce;say('CHALLENGE PASS — Google düğmesi hazırlanıyor.');
+for(let i=0;i<100&&!window.google?.accounts?.id;i++)await new Promise(r=>setTimeout(r,100));
+if(!window.google?.accounts?.id)return say('CHALLENGE PASS — GOOGLE SDK FAIL',true);
+google.accounts.id.initialize({client_id:CLIENT,nonce,ux_mode:'popup',auto_select:false,callback:async response=>{
+if(used)return;used=true;button.replaceChildren();say('Google yanıtı alındı. Sunucu doğruluyor…');
+try{const n=nonce;nonce='';const v=await post('verify',{nonce:n,credential:response.credential});
+if(v.code===200&&v.data.verified===true&&!Object.hasOwn(v.data,'grant'))say('GOOGLE IDENTITY PASS\nACCOUNT MATCH PASS\nOyuncu: '+(v.data.playerName??'(isim yok)')+'\nSilme yetkisi verilmedi.',true);
+else if(v.code===404&&v.data.error==='account_not_found')say('GOOGLE IDENTITY PASS\nACCOUNT NOT FOUND — kayıtlı SANTRA hesabı yok. Hesap oluşturulmadı.',true);
+else say('VERIFY FAIL — HTTP '+v.code+' / '+(typeof v.data.error==='string'?v.data.error:'unexpected_response'),true);
+}catch{say('VERIFY NETWORK FAIL — bağlantıyı kontrol et.',true);}
+}});
+google.accounts.id.renderButton(button,{type:'standard',theme:'outline',size:'large',text:'signin_with',locale:'tr'});say('CHALLENGE PASS — SANTRA hesabına bağlı Google hesabını seç.');
+}catch{say('CHALLENGE NETWORK FAIL — QA IP erişimi, HTTPS veya CORS kontrol edilmeli.',true);}}
+start();
+</script></body></html>
