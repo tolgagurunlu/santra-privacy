@@ -204,7 +204,7 @@ async function start(){
             throw new Error('grant');
           }
 
-          const ttl=Number(result.data.expiresInMs);
+          const ttl=Number(result.data.expiresIn)*1000;
           if(!Number.isFinite(ttl)||ttl<=0){
             throw new Error('expiry');
           }
