@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SANTRA ONLINE - Hesap Silme</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#101d2b;color:#eef3f8;font-family:Arial,sans-serif;line-height:1.6}
+main{max-width:620px;margin:30px auto;background:#192b3d;border:1px solid #42566a;border-radius:16px;padding:28px}
+h1{color:#e7c36d;margin:0}
+h2{font-size:22px}
+.warning{background:#39272b;border:1px solid #a85c5c;border-radius:10px;padding:16px}
+button,input{font:inherit;padding:12px;border-radius:8px}
+input[type=text]{width:100%;margin:12px 0;border:1px solid #8190a0}
+button{cursor:pointer;border:0}
+button:disabled{opacity:.4;cursor:not-allowed}
+#remove{background:#b52d39;color:white;width:100%;font-weight:bold}
+#retry{margin-top:15px}
+#status{white-space:pre-wrap;color:#e7c36d}
+a{color:#8ed8ed}
+[hidden]{display:none!important}
+</style>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+<main>
+<h1>SANTRA ONLINE</h1>
+<h2>Hesap Silme / Account Deletion</h2>
+<p>SANTRA hesabınızı silmek için hesabınıza bağlı Google hesabıyla kimliğinizi doğrulayın.</p>
+<p>Sign in with the Google account linked to your SANTRA account to verify your identity.</p>
+
+<div class="warning">
+Hesap silme kalıcıdır. Oyuncu profiliniz, oyun ilerlemeniz ve hesabınıza bağlı oyun içi varlıklar silinir.
+<br><br>
+Account deletion is permanent. Your player profile, progress and associated in-game assets will be deleted.
+</div>
+
+<p id="status" role="status" aria-live="polite">Bağlantı kuruluyor...</p>
+<div id="google-button"></div>
+
+<section id="confirmation" hidden>
+<p id="player"></p>
+<label>
+<input type="checkbox" id="agree">
+Hesabımın kalıcı olarak silinmesini onaylıyorum.
+I agree to permanent account deletion.
+</label>
+<p>Onaylamak için HESABIMI SİL yazın.</p>
+<input type="text" id="confirm" aria-label="Silme onayı" autocomplete="off" placeholder="HESABIMI SİL">
+<button id="remove" disabled>HESABIMI SİL / DELETE ACCOUNT</button>
+</section>
+
+<button id="retry" hidden>Tekrar dene / Try again</button>
+
+<p><a href="index.html">Gizlilik Politikası / Privacy Policy</a></p>
+<p>Destek / Support:
+<a href="mailto:santraonline.destek@gmail.com">santraonline.destek@gmail.com</a></p>
+</main>
+
+<script>
+'use strict';
+
+const API='https://santraonline.duckdns.org/api/account-web/';
+const $=id=>document.getElementById(id);
+
+let grant='';
+let expires=0;
+let busy=false;
+let used=false;
+
+function say(message){
+  $('status').textContent=message;
+}
+
+function reset(){
+  grant='';
+  expires=0;
+  $('confirmation').hidden=true;
+  $('confirm').value='';
+  $('agree').checked=false;
+  $('remove').disabled=true;
+}
+
+function render(){
+  $('remove').disabled=busy||
+    !grant||
+    Date.now()>=expires||
+    !$('agree').checked||
+    $('confirm').value!=='HESABIMI SİL';
+}
+
+async function post(route,body){
+  const response=await fetch(API+route,{
+    method:'POST',
+    mode:'cors',
+    credentials:'omit',
+    cache:'no-store',
+    redirect:'error',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body),
+    signal:AbortSignal.timeout(20000)
+  });
+
+  const data=await response.json().catch(()=>({}));
+  return {code:response.status,data};
+}
+
+$('retry').onclick=()=>location.reload();
+$('agree').onchange=render;
+$('confirm').oninput=render;
+
+$('remove').onclick=async()=>{
+  render();
+  if($('remove').disabled)return;
+
+  busy=true;
+  const token=grant;
+  reset();
+
+  say('Hesap silme isteği işleniyor...');
+
+  try{
+    const result=await post('delete',{
+      grant:token,
+      confirmation:'HESABIMI SİL'
+    });
+
+    if(result.code===200&&result.data.deleted===true){
+      say('Hesabınız silindi. Your account has been deleted.');
+      return;
+    }
+
+    if(result.code===409){
+      say('Aktif maçınızı tamamlayıp tekrar deneyin. Finish your active match and try again.');
+    }else{
+      say('Silme işlemi doğrulanamadı. Lütfen tekrar deneyin veya destek ekibine ulaşın.');
+    }
+  }catch{
+    say('İşlem sonucu doğrulanamadı. Hesap durumunuzu yeniden kontrol edin.');
+  }finally{
+    busy=false;
+    $('retry').hidden=false;
+  }
+};
+
+async function start(){
+  try{
+    const challenge=await post('challenge',{});
+
+    if(challenge.code!==200||
+       !/^[a-f0-9]{64}$/.test(challenge.data.nonce||'')||
+       !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(challenge.data.clientId||'')){
+      throw new Error('challenge');
+    }
+
+    const nonce=challenge.data.nonce;
+
+    for(let i=0;i<100&&!window.google?.accounts?.id;i++){
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+
+    if(!window.google?.accounts?.id){
+      throw new Error('google');
+    }
+
+    google.accounts.id.initialize({
+      client_id:challenge.data.clientId,
+      nonce:nonce,
+      ux_mode:'popup',
+      auto_select:false,
+
+      callback:async response=>{
+        if(used)return;
+        used=true;
+        $('google-button').replaceChildren();
+        say('Google kimliği doğrulanıyor...');
+
+        try{
+          const result=await post('verify',{
+            nonce:nonce,
+            credential:response.credential
+          });
+
+          if(result.code===404&&result.data.error==='account_not_found'){
+            say('Bu Google hesabına bağlı SANTRA hesabı bulunamadı. No linked SANTRA account found.');
+            $('retry').hidden=false;
+            return;
+          }
+
+          if(result.code!==200||result.data.verified!==true){
+            throw new Error('verify');
+          }
+
+          const name=result.data.playerName||'SANTRA';
+
+          if(!result.data.grant){
+            say('GOOGLE IDENTITY PASS\nACCOUNT MATCH PASS\nOyuncu: '+name+'\nHesap silme şu anda etkin değil.');
+            $('retry').hidden=false;
+            return;
+          }
+
+          if(!/^[a-f0-9]{64}$/.test(result.data.grant)){
+            throw new Error('grant');
+          }
+
+          const ttl=Number(result.data.expiresInMs);
+          if(!Number.isFinite(ttl)||ttl<=0){
+            throw new Error('expiry');
+          }
+
+          grant=result.data.grant;
+          expires=Date.now()+Math.min(ttl,120000);
+
+          $('player').textContent='Doğrulanan oyuncu: '+name;
+          $('confirmation').hidden=false;
+
+          say('Kimlik doğrulandı. Identity verified.');
+          render();
+
+          setTimeout(()=>{
+            if(grant){
+              reset();
+              say('Onay süresi doldu. Please verify again.');
+              $('retry').hidden=false;
+            }
+          },Math.min(ttl,120000));
+
+        }catch{
+          reset();
+          say('Kimlik doğrulanamadı. Verification failed.');
+          $('retry').hidden=false;
+        }
+      }
+    });
+
+    google.accounts.id.renderButton($('google-button'),{
+      type:'standard',
+      theme:'outline',
+      size:'large',
+      text:'signin_with',
+      locale:'tr'
+    });
+
+    say('Google hesabınızla giriş yapın.');
+
+  }catch{
+    say('Bağlantı kurulamadı. Lütfen daha sonra tekrar deneyin.');
+    $('retry').hidden=false;
+  }
+}
+
+start();
+</script>
+</body>
+</html>
